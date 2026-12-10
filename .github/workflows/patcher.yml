@@ -1,0 +1,219 @@
+name: F22 Transplant
+
+on:
+  workflow_dispatch:
+    inputs:
+      DONOR_URL:
+        description: "Donor package URL or partition image URL"
+        required: true
+      DONOR_PARTS:
+        description: "Comma separated donor partitions to patch"
+        default: "system"
+        required: true
+      F22_FIRMWARE_URL:
+        description: "F22 AP tar.md5 URL (optional, supplies vendor/boot)"
+        required: false
+      OUTPUT_NAME:
+        description: "Output zip name without extension"
+        default: "F22-Transplant"
+        required: true
+      COMPRESS:
+        description: "Image compression before zip"
+        type: choice
+        options:
+          - none
+          - xz
+          - br
+        default: xz
+      DRY_RUN:
+        description: "Verify only, do not write images"
+        type: choice
+        options:
+          - "true"
+          - "false"
+        default: "true"
+      UPLOAD_GOFILE:
+        description: "Upload the zip to Gofile"
+        type: choice
+        options:
+          - "true"
+          - "false"
+        default: "true"
+
+permissions:
+  contents: read
+
+jobs:
+  transplant:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      WORK: ${{ github.workspace }}/work
+      OUT: ${{ github.workspace }}/out
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune -af || true
+          df -h /
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential e2fsprogs erofs-utils lz4 lzop xz-utils zstd \
+            unzip p7zip-full brotli python3 curl android-sdk-libsparse-utils
+          for t in lpunpack simg2img fsck.erofs mkfs.erofs; do
+            command -v "$t" >/dev/null || { echo "missing tool: $t"; exit 1; }
+          done
+
+      - name: Fetch donor
+        run: |
+          mkdir -p "$WORK/donor" "$OUT"
+          bash tools/f22_donor.sh "${{ inputs.DONOR_URL }}" "$WORK/donor"
+
+      - name: Fetch F22 firmware
+        if: ${{ inputs.F22_FIRMWARE_URL != '' }}
+        run: |
+          mkdir -p "$WORK/f22"
+          bash tools/f22_donor.sh "${{ inputs.F22_FIRMWARE_URL }}" "$WORK/f22"
+          if [ -f "$WORK/f22/vendor.img" ]; then
+            cp -f "$WORK/f22/vendor.img" "$OUT/vendor.img"
+          fi
+
+      - name: Build patcher
+        run: |
+          make -C patcher clean all
+          make -C patcher manifest
+          ./patcher/patcher --list
+
+      - name: Verify patches (dry run)
+        run: |
+          set -euo pipefail
+          IFS=',' read -ra PARTS <<< "${{ inputs.DONOR_PARTS }}"
+          rc=0
+          for part in "${PARTS[@]}"; do
+            img="$WORK/donor/${part}.img"
+            [ -f "$img" ] || { echo "no such donor part: $part"; continue; }
+            ./patcher/patcher --image "$img" --dry-run --quiet \
+              --report "$OUT/${part}.verify.json" || rc=1
+          done
+          exit $rc
+
+      - name: Apply byte patches
+        if: ${{ inputs.DRY_RUN == 'false' }}
+        run: |
+          set -euo pipefail
+          IFS=',' read -ra PARTS <<< "${{ inputs.DONOR_PARTS }}"
+          for part in "${PARTS[@]}"; do
+            src="$WORK/donor/${part}.img"
+            [ -f "$src" ] || continue
+            cp -f "$src" "$OUT/${part}.img"
+            ./patcher/patcher --image "$OUT/${part}.img" --quiet \
+              --report "$OUT/${part}.report.json"
+          done
+
+      - name: Transplant files
+        if: ${{ inputs.DRY_RUN == 'false' }}
+        run: |
+          set -euo pipefail
+          img="$OUT/system.img"
+          if [ ! -f "$img" ]; then
+            echo "system.img not produced, transplant step skipped"
+            exit 0
+          fi
+          sudo python3 tools/f22_fileops.py \
+            --image "$img" \
+            --spec config/f22.transplant.json
+
+      - name: Validate images
+        run: |
+          set -euo pipefail
+          for img in "$OUT"/*.img; do
+            [ -f "$img" ] || continue
+            magic="$(od -An -tx1 -N2 -j1080 "$img" | tr -d ' \n')"
+            if [ "$magic" = "53ef" ]; then
+              echo "ext4 check $img"
+              sudo e2fsck -fn "$img" || { echo "e2fsck failed: $img"; exit 1; }
+            else
+              echo "erofs check $img"
+              fsck.erofs "$img" || { echo "fsck.erofs failed: $img"; exit 1; }
+            fi
+          done
+
+      - name: Checksums
+        run: |
+          set -euo pipefail
+          sha256sum "$OUT"/*.img* 2>/dev/null > "$OUT/SHA256SUMS" || true
+          cat "$OUT/SHA256SUMS"
+
+      - name: Compress images
+        if: ${{ inputs.DRY_RUN == 'false' }}
+        run: |
+          set -euo pipefail
+          case "${{ inputs.COMPRESS }}" in
+            xz) for img in "$OUT"/*.img; do xz -T0 -5 "$img"; done ;;
+            br) for img in "$OUT"/*.img; do
+                  brotli -q 5 -o "${img}.br" "$img" && rm -f "$img"
+                done ;;
+            none) ;;
+          esac
+          ls -lh "$OUT"
+
+      - name: Package zip
+        if: ${{ inputs.DRY_RUN == 'false' }}
+        run: |
+          set -euo pipefail
+          ZIP="$OUT/${{ inputs.OUTPUT_NAME }}.zip"
+          7z a -tzip -mx=5 "$ZIP" "$OUT"/*.img* "$OUT"/*.json "$OUT"/SHA256SUMS
+          sha256sum "$ZIP" | tee "$OUT/ZIP.sha256"
+          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
+
+      - name: Upload to Gofile
+        if: ${{ inputs.DRY_RUN == 'false' && inputs.UPLOAD_GOFILE == 'true' }}
+        env:
+          GOFILE_TOKEN: ${{ secrets.GOFILE_TOKEN }}
+        run: |
+          set -euo pipefail
+          LINK="$(bash tools/gofile.sh "$ZIP")"
+          echo "GOFILE=$LINK" >> "$GITHUB_ENV"
+          {
+            echo "### Gofile"
+            echo ""
+            echo "$LINK"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.OUTPUT_NAME }}
+          path: |
+            out/*.json
+            out/SHA256SUMS
+            out/*.zip
+            out/*.img*
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Summary
+        run: |
+          {
+            echo "## F22 transplant"
+            echo ""
+            echo "- donor: \`${{ inputs.DONOR_URL }}\`"
+            echo "- parts: \`${{ inputs.DONOR_PARTS }}\`"
+            echo "- dry run: \`${{ inputs.DRY_RUN }}\`"
+            echo "- compress: \`${{ inputs.COMPRESS }}\`"
+            echo ""
+            echo "### Outputs"
+            echo '```'
+            ls -lh "$OUT" || true
+            echo '```'
+            if [ -n "${GOFILE:-}" ]; then
+              echo "Download: $GOFILE"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

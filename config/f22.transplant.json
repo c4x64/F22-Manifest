@@ -1,0 +1,16 @@
+{
+  "props": {
+    "system/system/build.prop": {
+      "ro.product.device": "f22",
+      "ro.product.name": "f22ins",
+      "ro.product.model": "SM-E225F",
+      "ro.product.brand": "samsung",
+      "ro.product.manufacturer": "samsung",
+      "ro.build.characteristics": "default"
+    }
+  },
+  "append": {},
+  "files": {},
+  "remove": [],
+  "chmod": {}
+}

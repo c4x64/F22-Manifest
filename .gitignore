@@ -1,1 +1,8 @@
-*Zone.Identifier*
+patcher/patcher
+patcher/f22_manifest_generated.h
+patcher/*.o
+work/
+out/
+*.img
+*.zip
+*.sha256
