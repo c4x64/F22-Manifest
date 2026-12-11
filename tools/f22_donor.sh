@@ -86,7 +86,7 @@ if [[ -n "$PAYLOAD" ]]; then
     tar -xzf "$WORK/pd.tar.gz" -C "$WORK/pd"
     PD="$(find "$WORK/pd" -type f -name 'payload-dumper-go' -perm -111 | head -1)"
     [[ -n "$PD" ]] || { say "payload-dumper-go binary missing"; exit 1; }
-    PARTS="${DONOR_PAYLOAD_PARTS:-system,system_ext,product}"
+    PARTS="${DONOR_PAYLOAD_PARTS:-system,system_ext,product,my_manifest}"
     say "dump   $PARTS"
     mkdir -p "$STAGE/payload"
     "$PD" -o "$STAGE/payload" -p "$PARTS" -no-fec "$PAYLOAD"

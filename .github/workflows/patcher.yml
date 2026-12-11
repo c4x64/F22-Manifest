@@ -8,11 +8,11 @@ on:
         required: true
       DONOR_PARTS:
         description: "Comma separated donor partitions to patch"
-        default: "system"
+        default: "system,product"
         required: true
       DONOR_PAYLOAD_PARTS:
         description: "Partitions to dump when the donor is an OTA payload.bin"
-        default: "system"
+        default: "system,product,system_ext,my_manifest"
         required: true
       F22_FIRMWARE_URL:
         description: "F22 AP tar.md5 URL (optional, supplies vendor/boot)"
@@ -179,7 +179,7 @@ jobs:
             # file ownership and xattrs survive into the rebuilt image.
             root="$WORK/vintf-root"
             rm -rf "$root"; mkdir -p "$root"
-            sudo fsck.erofs --extract="$root" "$img"
+            sudo fsck.erofs --xattrs --extract="$root" "$img"
             found=0
             while IFS= read -r matrix; do
               [ -n "$matrix" ] || continue
@@ -210,6 +210,49 @@ jobs:
             sudo umount "$mnt"
           fi
 
+      - name: Build flashable ext4 images
+        if: ${{ inputs.DRY_RUN == 'false' }}
+        run: |
+          set -euo pipefail
+          src="$OUT/system.img"
+          [ -f "$src" ] || { echo "no system.img, build skipped"; exit 0; }
+
+          # The F22 vendor fstab mounts system and product as ext4. Donor
+          # system/product are erofs, so both are rebuilt as ext4 here.
+          root="$WORK/final-system"
+          rm -rf "$root"; mkdir -p "$root/system_ext" "$root/my_manifest"
+          sudo fsck.erofs --xattrs --extract="$root" "$src"
+
+          # system_ext has no partition on this device and my_manifest is tiny:
+          # both are folded into the system image at their framework paths.
+          for part in system_ext my_manifest; do
+            img="$WORK/donor/$part.img"
+            [ -f "$img" ] || { echo "no donor $part, skipped"; continue; }
+            sudo fsck.erofs --xattrs --extract="$root/$part" "$img"
+            echo "merged $part -> /$part"
+          done
+
+          sudo python3 tools/f22_build_image.py \
+            --root "$root" --out "$OUT/system.building.img" \
+            --label / --max-mb 4800
+          mv -f "$OUT/system.building.img" "$OUT/system.img"
+          sudo rm -rf "$root"
+
+          # donor product is erofs; convert it to ext4 for the 1.40 GB slot
+          if [ -f "$WORK/donor/product.img" ]; then
+            proot="$WORK/final-product"
+            rm -rf "$proot"; mkdir -p "$proot"
+            sudo fsck.erofs --xattrs --extract="$proot" "$WORK/donor/product.img"
+            sudo python3 tools/f22_build_image.py \
+              --root "$proot" --out "$OUT/product.img" \
+              --label product --max-mb 1400
+            sudo rm -rf "$proot"
+          fi
+
+          # fileops keeps a backup of the erofs image; it is not an output
+          rm -f "$OUT"/*.img.orig
+          ls -lh "$OUT"/*.img
+
       - name: Own outputs
         if: ${{ inputs.DRY_RUN == 'false' }}
         run: |
@@ -228,6 +271,13 @@ jobs:
             if [ "$magic" = "53ef" ]; then
               echo "ext4 check $img"
               sudo e2fsck -fn "$img" || { echo "e2fsck failed: $img"; exit 1; }
+              # Android needs security.selinux on files; a tree copy that lost
+              # xattrs produces an image that mounts but never labels init.
+              if [ "$(basename "$img")" = "system.img" ]; then
+                sudo debugfs -R "ea_list /system/bin/init" "$img" 2>/dev/null \
+                  | grep -qi "security.selinux" \
+                  || { echo "system.img lost security.selinux xattrs"; exit 1; }
+              fi
             else
               echo "erofs check $img"
               fsck.erofs "$img" || { echo "fsck.erofs failed: $img"; exit 1; }

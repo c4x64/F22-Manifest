@@ -200,7 +200,7 @@ def apply_ext4(image: Path, plan: dict, dry: bool) -> None:
 
 def extract_erofs(image: Path, dest: Path) -> None:
     fsck = need("fsck.erofs")
-    run([fsck, f"--extract={dest}", str(image)])
+    run([fsck, "--xattrs", f"--extract={dest}", str(image)])
 
 
 EROFS_INCOMPAT_ALLOWED = 0x00000001  # LZ4_0PADDING
