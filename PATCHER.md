@@ -206,9 +206,11 @@ The image sets `compr_cfgs` + `big_pcluster` and asks for kernel 5.13. The F22
 `f22_fileops.py` reads the superblock back and fails if anything newer
 survives. A donor image that mounts on the phone is mandatory, not cosmetic.
 
-The 8.1 GB OTA is dumped once and published as the release asset
-`donor-cos17-17.0.1.206` (`system.img`). Point `DONOR_URL` at that asset and CI
-skips the SourceForge fetch.
+Fetch cost is real but not the bottleneck: the 8.1 GB OTA lands at roughly
+47 MB/s on a GitHub runner (about 2 m 40 s), and the zip plus `payload.bin` are
+deleted before the images grow. Publishing the 986 MB dump as a release asset
+was tried and abandoned — `uploads.github.com` returns HTTP 408 on a slow home
+uplink. Use the SourceForge URL directly.
 
 ### Donor level and the display ABI
 
