@@ -10,6 +10,10 @@ on:
         description: "Comma separated donor partitions to patch"
         default: "system"
         required: true
+      DONOR_PAYLOAD_PARTS:
+        description: "Partitions to dump when the donor is an OTA payload.bin"
+        default: "system"
+        required: true
       F22_FIRMWARE_URL:
         description: "F22 AP tar.md5 URL (optional, supplies vendor/boot)"
         required: false
@@ -72,9 +76,12 @@ jobs:
           done
 
       - name: Fetch donor
+        env:
+          DONOR_PAYLOAD_PARTS: ${{ inputs.DONOR_PAYLOAD_PARTS }}
         run: |
           mkdir -p "$WORK/donor" "$OUT"
           bash tools/f22_donor.sh "${{ inputs.DONOR_URL }}" "$WORK/donor"
+          df -h "$WORK" | tail -1
 
       - name: Fetch F22 firmware
         if: ${{ inputs.F22_FIRMWARE_URL != '' }}

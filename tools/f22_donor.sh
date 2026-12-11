@@ -64,6 +64,30 @@ extract_container() {
 }
 extract_container "$STAGE/$NAME"
 
+# an OTA zip carries payload.bin instead of images; dump the partitions
+PAYLOAD="$(find "$STAGE" -maxdepth 3 -type f -name 'payload.bin' | head -1 || true)"
+if [[ -n "$PAYLOAD" ]]; then
+    need curl
+    need tar
+    say "payload $(basename "$PAYLOAD")"
+    PD_URL="$(curl -fsSL --retry 3 -A f22-ci \
+        https://api.github.com/repos/ssut/payload-dumper-go/releases/latest \
+        | grep -o 'https://[^"]*linux_amd64.tar.gz' | head -1)"
+    [[ -n "$PD_URL" ]] || { say "cannot resolve payload-dumper-go"; exit 1; }
+    mkdir -p "$WORK/pd"
+    curl -fsSL --retry 3 -o "$WORK/pd.tar.gz" "$PD_URL"
+    tar -xzf "$WORK/pd.tar.gz" -C "$WORK/pd"
+    PD="$(find "$WORK/pd" -type f -name 'payload-dumper-go' -perm -111 | head -1)"
+    [[ -n "$PD" ]] || { say "payload-dumper-go binary missing"; exit 1; }
+    PARTS="${DONOR_PAYLOAD_PARTS:-system,system_ext,product}"
+    say "dump   $PARTS"
+    mkdir -p "$STAGE/payload"
+    "$PD" -o "$STAGE/payload" -p "$PARTS" -no-fec "$PAYLOAD"
+    # free the container and the payload before the images grow
+    rm -f "$PAYLOAD" "$STAGE/$NAME"
+    rm -rf "$WORK/pd" "$WORK/pd.tar.gz"
+fi
+
 # decompress lz4 chains: super.img.lz4, system.img.lz4 ...
 while IFS= read -r -d '' f; do
     need lz4
