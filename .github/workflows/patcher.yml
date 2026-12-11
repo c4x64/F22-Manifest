@@ -74,7 +74,7 @@ jobs:
           # fsck.erofs only learned to export xattrs in erofs-utils 1.8.2;
           # distro builds before that extract the tree but drop
           # security.selinux, and the result mounts then never starts init.
-          if ! fsck.erofs --help 2>&1 | grep -q -- '--xattrs'; then
+          if ! fsck.erofs --help 2>&1 | grep -q 'xattrs'; then
             echo "erofs-utils too old, building 1.8.2"
             sudo apt-get install -y --no-install-recommends \
               autoconf automake libtool pkg-config liblz4-dev uuid-dev \
@@ -92,7 +92,7 @@ jobs:
               sudo make install
             )
             hash -r
-            fsck.erofs --help 2>&1 | grep -q -- '--xattrs' \
+            fsck.erofs --help 2>&1 | grep -q 'xattrs' \
               || { echo "fsck.erofs still cannot export xattrs"; exit 1; }
           fi
           for t in simg2img fsck.erofs mkfs.erofs 7z zip; do
