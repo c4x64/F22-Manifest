@@ -71,9 +71,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential e2fsprogs erofs-utils lz4 lzop xz-utils zstd \
             unzip p7zip-full brotli python3 curl android-sdk-libsparse-utils
-          for t in lpunpack simg2img fsck.erofs mkfs.erofs; do
+          for t in simg2img fsck.erofs mkfs.erofs 7z zip; do
             command -v "$t" >/dev/null || { echo "missing tool: $t"; exit 1; }
           done
+          if command -v lpunpack >/dev/null; then
+            echo "lpunpack $(command -v lpunpack)"
+          else
+            echo "lpunpack not packaged on noble; payload.bin path does not need it"
+          fi
 
       - name: Fetch donor
         env:
@@ -227,7 +232,7 @@ jobs:
         run: |
           set -euo pipefail
           ZIP="$OUT/${{ inputs.OUTPUT_NAME }}.zip"
-          7z a -tzip -mx=5 "$ZIP" "$OUT"/*.img* "$OUT"/*.json "$OUT"/SHA256SUMS
+          zip -9 -j "$ZIP" "$OUT"/*.img* "$OUT"/*.json "$OUT"/SHA256SUMS
           sha256sum "$ZIP" | tee "$OUT/ZIP.sha256"
           echo "ZIP=$ZIP" >> "$GITHUB_ENV"
 
