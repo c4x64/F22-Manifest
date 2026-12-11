@@ -198,9 +198,27 @@ def apply_ext4(image: Path, plan: dict, dry: bool) -> None:
         shutil.rmtree(mountpoint, ignore_errors=True)
 
 
+def erofs_extract_flags(fsck: str) -> list[str]:
+    """Return the flags that make this fsck.erofs keep security.selinux.
+
+    erofs-utils gained `--xattrs` in 1.6 and extracts xattrs by default before
+    that. Older builds reject the flag outright, so probe the help text instead
+    of assuming one behaviour everywhere.
+    """
+    try:
+        out = subprocess.run([fsck, "--help"], capture_output=True, text=True)
+    except OSError:
+        return []
+    blob = out.stdout + out.stderr
+    # 1.6+ spells the flag --xattrs, 1.8 documents it as --[no-]xattrs
+    if "--xattrs" in blob or "--[no-]xattrs" in blob:
+        return ["--xattrs"]
+    return []
+
+
 def extract_erofs(image: Path, dest: Path) -> None:
     fsck = need("fsck.erofs")
-    run([fsck, "--xattrs", f"--extract={dest}", str(image)])
+    run([fsck, *erofs_extract_flags(fsck), f"--extract={dest}", str(image)])
 
 
 EROFS_INCOMPAT_ALLOWED = 0x00000001  # LZ4_0PADDING
@@ -269,6 +287,8 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true", help="verify the plan, write nothing")
     ap.add_argument("--rebuild-erofs", metavar="TREE",
                     help="pack TREE into --image with kernel-safe erofs options")
+    ap.add_argument("--extract-to", metavar="DIR",
+                    help="extract --image into DIR with selinux xattrs")
     args = ap.parse_args()
 
     if args.rebuild_erofs:
@@ -287,6 +307,15 @@ def main() -> int:
     print(f"image   {image}  fs={fs}  size={image.stat().st_size}")
 
     if args.check:
+        return 0
+
+    if args.extract_to:
+        if fs != "erofs":
+            fail(f"--extract-to is erofs only, got {fs}")
+        dest = Path(args.extract_to)
+        dest.mkdir(parents=True, exist_ok=True)
+        extract_erofs(image, dest)
+        print(f"erofs   extracted to {dest}")
         return 0
 
     if not args.spec:

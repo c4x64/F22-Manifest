@@ -252,6 +252,45 @@ reaches `system_server` and stops at display, no matter how clean the VINTF
 matrix is. Matching the donor Android level to the vendor (`ro.vndk.version=31`)
 is the fix; the engine is unchanged, only `DONOR_URL` moves.
 
+### Donor selection rule
+
+AOSP states that the HIDL composer HAL (`2.1` to `2.4`) is deprecated but still
+valid from Android 13 onward, and that vendors are not required to implement
+the AIDL `composer3` HAL in Android 13. The F22 vendor implements HIDL composer
+`2.1`. So the newest donor generation that can drive this display stack is
+**Android 13**, not 14 and not 17:
+
+| donor Android | composer on donor system | works over F22 vendor |
+|---|---|---|
+| 12 / 12.1 (ColorOS 12) | HIDL 2.1–2.4 | yes, exact match |
+| 13 (ColorOS 13, Realme UI 4) | HIDL or AIDL, vendor choice | yes, HIDL still served |
+| 14+ (ColorOS 14+) | AIDL `composer3` required | no, SF has no HIDL fallback |
+
+Same rule applies to `allocator`: the F22 vendor exposes HIDL allocator `4.0`,
+so the donor must not require AIDL `allocator` 1+.
+
+MT6769/MT6768 family, Android 13, OPPO/Realme firmware — candidate donors:
+
+| device | model | SoC | ships |
+|---|---|---|---|
+| Realme C55 | RMX3710 | Helio G88 (MT6769Z) | Android 13, Realme UI 4.0 |
+| Realme C53 | RMX3760 | Unisoc T612 | no (different SoC) |
+| OPPO A58 | CPH2577 | Helio G85 (MT6769Z) | Android 13, ColorOS 13.1 |
+| OPPO A38 | CPH2579 | Helio G85 | Android 13, ColorOS 13.1 |
+
+Pick one whose display panel is 1080x2400 or whose vendor display config the
+F22 panel can accept; the vendor HAL set is the same MT6769 family either way.
+Verify before a full run:
+
+```bash
+dump.erofs --cat --path=/system/etc/vintf/compatibility_matrix.3.xml donor-system.img \
+  | grep -A2 graphics.composer
+```
+
+The matrix must list `android.hardware.graphics.composer` HIDL, or require
+`composer3` at a version the F22 vendor can emulate.
+
+
 ---
 
 ## 6. Hardware inventory (what to verify before a build)
@@ -328,6 +367,51 @@ Output images are partition images, not Odin tar files.
 
 Before flashing anything: back up `boot`, `super`, `vbmeta`, and the current
 recovery image. Verify the output hash against `SHA256SUMS`.
+
+### This device's partition map
+
+From `lpdump` on the F22 (`super` is `/dev/block/mmcblk0p43`, A-only):
+
+```
+system   9539920 sectors  4.88 GB
+product  2729792 sectors  1.40 GB
+odm         8496 sectors  0.004 GB
+vendor   1650008 sectors  0.85 GB
+```
+
+There is no `system_ext` partition, so that content has to live inside the
+system image. The vendor fstab mounts `system` and `product` as **ext4**, which
+is why the pipeline rebuilds both as ext4 instead of shipping the erofs donor
+images.
+
+### Verity
+
+`/system` is declared with `avb=vbmeta_system` plus GSI AVB keys, `product`
+with plain `avb`. The donor images carry no matching signature, so both
+verity and verification have to be off, on both vbmeta images:
+
+```bash
+fastboot --disable-verity --disable-verification flash vbmeta vbmeta.img
+fastboot --disable-verity --disable-verification flash vbmeta_system vbmeta_system.img
+```
+
+`vbmeta.img` and `vbmeta_system.img` come from the F22 firmware, not from the
+donor. Keep copies: they are the fastest way back to a stock state.
+
+### Flash order
+
+```bash
+fastboot reboot fastboot
+fastboot flash system  system.img
+fastboot flash product product.img
+fastboot wipe-super                              # only if all logical images change
+fastboot reboot
+```
+
+`fastboot flash system` resizes the logical partition to the image, so there
+is no need to rebuild `super.img` for a single-partition test. `wipe-super`
+follows a full logical image set and drops the old userdata mapping; skip it
+for one-partition iterations.
 
 ---
 

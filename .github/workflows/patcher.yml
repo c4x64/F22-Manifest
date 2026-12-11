@@ -179,7 +179,7 @@ jobs:
             # file ownership and xattrs survive into the rebuilt image.
             root="$WORK/vintf-root"
             rm -rf "$root"; mkdir -p "$root"
-            sudo fsck.erofs --xattrs --extract="$root" "$img"
+            sudo python3 tools/f22_fileops.py --image "$img" --extract-to "$root"
             found=0
             while IFS= read -r matrix; do
               [ -n "$matrix" ] || continue
@@ -221,14 +221,14 @@ jobs:
           # system/product are erofs, so both are rebuilt as ext4 here.
           root="$WORK/final-system"
           rm -rf "$root"; mkdir -p "$root/system_ext" "$root/my_manifest"
-          sudo fsck.erofs --xattrs --extract="$root" "$src"
+          sudo python3 tools/f22_fileops.py --image "$src" --extract-to "$root"
 
           # system_ext has no partition on this device and my_manifest is tiny:
           # both are folded into the system image at their framework paths.
           for part in system_ext my_manifest; do
             img="$WORK/donor/$part.img"
             [ -f "$img" ] || { echo "no donor $part, skipped"; continue; }
-            sudo fsck.erofs --xattrs --extract="$root/$part" "$img"
+            sudo python3 tools/f22_fileops.py --image "$img" --extract-to "$root/$part"
             echo "merged $part -> /$part"
           done
 
@@ -242,7 +242,7 @@ jobs:
           if [ -f "$WORK/donor/product.img" ]; then
             proot="$WORK/final-product"
             rm -rf "$proot"; mkdir -p "$proot"
-            sudo fsck.erofs --xattrs --extract="$proot" "$WORK/donor/product.img"
+            sudo python3 tools/f22_fileops.py --image "$WORK/donor/product.img" --extract-to "$proot"
             sudo python3 tools/f22_build_image.py \
               --root "$proot" --out "$OUT/product.img" \
               --label product --max-mb 1400
