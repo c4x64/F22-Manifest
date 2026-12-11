@@ -183,6 +183,49 @@ For a ColorOS port pack, the usual input is `super.img` or `system.img`.
 The F22 side comes from `E225FXXSCDYE1` (Android 13) — pass the AP file as
 `F22_FIRMWARE_URL` and the workflow adds the stock `vendor.img` to the output.
 
+### ColorOS 17 donor facts (17.0.1.206, KB2000)
+
+Measured, not assumed:
+
+```
+image       1,033,510,912 B, erofs, system-as-root
+            /system/bin, /system/build.prop, /system/etc/vintf are the real tree
+            /vendor /product /system_ext are empty mountpoints the F22 fills
+build       CP2A.260605.016, Android 17, SDK 37, brand oplus, device ossi
+props       only ro.product.system.* live in /system/build.prop
+vintf       8 x compatibility_matrix*.xml, 92 AIDL HAL interfaces required
+```
+
+`payload.bin` donors are dumped with `payload-dumper-go` 2.1.0, pinned release
+plus sha256. Do not resolve it through `api.github.com`: an unauthenticated
+lookup from a shared runner IP returns 403.
+
+The image sets `compr_cfgs` + `big_pcluster` and asks for kernel 5.13. The F22
+4.14 erofs backport knows one incompat bit (`fs/erofs/erofs_fs.h:19`,
+`LZ4_0PADDING`). Rebuilding with `mkfs.erofs -b4096 -C4096 -zlz4` clears both;
+`f22_fileops.py` reads the superblock back and fails if anything newer
+survives. A donor image that mounts on the phone is mandatory, not cosmetic.
+
+The 8.1 GB OTA is dumped once and published as the release asset
+`donor-cos17-17.0.1.206` (`system.img`). Point `DONOR_URL` at that asset and CI
+skips the SourceForge fetch.
+
+### Donor level and the display ABI
+
+The compatibility matrix decides which donor can work at all:
+
+```
+donor 17 requires   aidl android.hardware.graphics.composer3 4-5
+                    aidl android.hardware.graphics.allocator 1-3
+F22 vendor exposes  hidl android.hardware.graphics.composer   2.1
+                    hidl android.hardware.graphics.allocator  2.0
+```
+
+SurfaceFlinger 17 has no HIDL path. A 17 system over a 13 vendor therefore
+reaches `system_server` and stops at display, no matter how clean the VINTF
+matrix is. Matching the donor Android level to the vendor (`ro.vndk.version=31`)
+is the fix; the engine is unchanged, only `DONOR_URL` moves.
+
 ---
 
 ## 6. Hardware inventory (what to verify before a build)
