@@ -70,12 +70,19 @@ if [[ -n "$PAYLOAD" ]]; then
     need curl
     need tar
     say "payload $(basename "$PAYLOAD")"
-    PD_URL="$(curl -fsSL --retry 3 -A f22-ci \
-        https://api.github.com/repos/ssut/payload-dumper-go/releases/latest \
-        | grep -o 'https://[^"]*linux_amd64.tar.gz' | head -1)"
-    [[ -n "$PD_URL" ]] || { say "cannot resolve payload-dumper-go"; exit 1; }
+    # pinned release, no GitHub API call: an unauthenticated API lookup from a
+    # shared runner IP is rate limited and returns 403
+    PD_VER="${PAYLOAD_DUMPER_VERSION:-2.1.0}"
+    PD_SHA="${PAYLOAD_DUMPER_SHA256:-bbbb53a71955c69272afdef7bc7e83a1bb1770f453d0c21dcaf61a3ba0463c11}"
+    PD_URL="${PAYLOAD_DUMPER_URL:-https://github.com/ssut/payload-dumper-go/releases/download/${PD_VER}/payload-dumper-go_${PD_VER}_linux_amd64.tar.gz}"
     mkdir -p "$WORK/pd"
-    curl -fsSL --retry 3 -o "$WORK/pd.tar.gz" "$PD_URL"
+    say "fetch  payload-dumper-go $PD_VER"
+    curl -fL --retry 5 --retry-delay 5 -o "$WORK/pd.tar.gz" "$PD_URL"
+    if have sha256sum; then
+        got="$(sha256sum "$WORK/pd.tar.gz" | cut -d' ' -f1)"
+        [[ "$got" = "$PD_SHA" ]] || { say "payload-dumper-go sha256 mismatch: $got"; exit 1; }
+        say "sha256 ok"
+    fi
     tar -xzf "$WORK/pd.tar.gz" -C "$WORK/pd"
     PD="$(find "$WORK/pd" -type f -name 'payload-dumper-go' -perm -111 | head -1)"
     [[ -n "$PD" ]] || { say "payload-dumper-go binary missing"; exit 1; }
