@@ -71,6 +71,29 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential e2fsprogs erofs-utils lz4 lzop xz-utils zstd \
             unzip p7zip-full brotli python3 curl android-sdk-libsparse-utils
+          # fsck.erofs only learned to export xattrs in erofs-utils 1.8.2;
+          # distro builds before that extract the tree but drop
+          # security.selinux, and the result mounts then never starts init.
+          if ! fsck.erofs --help 2>&1 | grep -q -- '--xattrs'; then
+            echo "erofs-utils too old, building 1.8.2"
+            sudo apt-get install -y --no-install-recommends \
+              autoconf automake libtool pkg-config liblz4-dev uuid-dev \
+              zlib1g-dev libselinux1-dev libfuse3-dev
+            curl -fsSL -o /tmp/erofs.tar.gz \
+              "https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.git/snapshot/erofs-utils-1.8.2.tar.gz"
+            echo "64b6ff7e899f62480283cee63787f37f0f9c4be7a6bc7a23d734aaa873a6cff4  /tmp/erofs.tar.gz" \
+              | sha256sum -c -
+            tar -xzf /tmp/erofs.tar.gz -C /tmp
+            (
+              cd /tmp/erofs-utils-1.8.2
+              ./autogen.sh
+              make -j"$(nproc)"
+              sudo make install
+            )
+            hash -r
+            fsck.erofs --help 2>&1 | grep -q -- '--xattrs' \
+              || { echo "fsck.erofs still cannot export xattrs"; exit 1; }
+          fi
           for t in simg2img fsck.erofs mkfs.erofs 7z zip; do
             command -v "$t" >/dev/null || { echo "missing tool: $t"; exit 1; }
           done
