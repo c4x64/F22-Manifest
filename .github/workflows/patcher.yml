@@ -160,35 +160,41 @@ jobs:
           set -euo pipefail
           img="$OUT/system.img"
           [ -f "$img" ] || { echo "no system.img, HAL step skipped"; exit 0; }
-          [ -x patcher/hexpatcher ] && ./patcher/hexpatcher --image "$img" --allow-fs-write || true
           fs="$(python3 tools/f22_fileops.py --image "$img" --check | sed -n 's/.*fs=\([a-z0-9]*\).*/\1/p')"
           echo "filesystem $fs"
+
           if [ "$fs" = "erofs" ]; then
+            # system-as-root image: whole extract/patch/repack runs as root so
+            # file ownership and xattrs survive into the rebuilt image.
             root="$WORK/vintf-root"
             rm -rf "$root"; mkdir -p "$root"
-            fsck.erofs --extract="$root" "$img"
-            matrix="$(find "$root" -path '*etc/vintf/compatibility_matrix.xml' | head -1)"
-            [ -n "$matrix" ] || { echo "donor has no compatibility_matrix.xml"; exit 0; }
-            rel="${matrix#"$root"}"
-            mp="/$(echo "$rel" | sed 's#/etc/vintf/compatibility_matrix.xml##')"
-            [ "$mp" = "/" ] || true
-            python3 tools/f22_halgen.py --vendor-vintf config/vendor-vintf \
-              --matrix "$matrix" --out "$matrix" \
-              --report "$OUT/hal-report.json" --kernel 4.14.186
-            mkfs.erofs -z lz4 --mount-point="$mp" "$OUT/system.hal.img" "$root"
-            mv -f "$OUT/system.hal.img" "$img"
+            sudo fsck.erofs --extract="$root" "$img"
+            found=0
+            while IFS= read -r matrix; do
+              [ -n "$matrix" ] || continue
+              sudo python3 tools/f22_halgen.py --vendor-vintf config/vendor-vintf \
+                --matrix "$matrix" --out "$matrix" --kernel 4.14.186 \
+                --report "$OUT/hal-report.$(basename "$matrix").json"
+              found=$((found + 1))
+            done < <(find "$root" -path '*etc/vintf/compatibility_matrix*.xml' | sort)
+            [ "$found" -gt 0 ] || { echo "donor has no compatibility_matrix*.xml"; exit 0; }
+            echo "patched $found compatibility matrices"
+            sudo python3 tools/f22_fileops.py --image "$img" --rebuild-erofs "$root"
+            sudo rm -rf "$root"
           else
             mnt="$WORK/mnt-system"
             rm -rf "$mnt"; mkdir -p "$mnt"
             sudo mount -o loop,rw "$img" "$mnt"
-            matrix="$(find "$mnt" -path '*etc/vintf/compatibility_matrix.xml' | head -1)"
-            if [ -n "$matrix" ]; then
+            found=0
+            while IFS= read -r matrix; do
+              [ -n "$matrix" ] || continue
               sudo python3 tools/f22_halgen.py --vendor-vintf config/vendor-vintf \
-                --matrix "$matrix" --out "$matrix" \
-                --report "$OUT/hal-report.json" --kernel 4.14.186
-            else
-              echo "donor has no compatibility_matrix.xml"
-            fi
+                --matrix "$matrix" --out "$matrix" --kernel 4.14.186 \
+                --report "$OUT/hal-report.$(basename "$matrix").json"
+              found=$((found + 1))
+            done < <(find "$mnt" -path '*etc/vintf/compatibility_matrix*.xml' | sort)
+            [ "$found" -gt 0 ] && echo "patched $found compatibility matrices" \
+              || echo "donor has no compatibility_matrix*.xml"
             sudo sync
             sudo umount "$mnt"
           fi

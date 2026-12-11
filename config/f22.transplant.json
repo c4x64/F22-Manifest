@@ -1,12 +1,12 @@
 {
+  "_comment": "Paths are relative to the mounted donor image root. The ColorOS 17 donor is a system-as-root image: /system/bin, /system/build.prop, /system/etc/vintf, with /vendor, /product, /system_ext as empty mountpoints that the F22 vendor partition fills.",
   "props": {
-    "system/system/build.prop": {
-      "ro.product.device": "f22",
-      "ro.product.name": "f22ins",
-      "ro.product.model": "SM-E225F",
-      "ro.product.brand": "samsung",
-      "ro.product.manufacturer": "samsung",
-      "ro.build.characteristics": "default"
+    "/system/build.prop": {
+      "ro.product.system.device": "f22",
+      "ro.product.system.name": "f22",
+      "ro.product.system.model": "SM-E225F",
+      "ro.product.system.brand": "samsung",
+      "ro.product.system.manufacturer": "samsung"
     }
   },
   "append": {},

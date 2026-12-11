@@ -203,9 +203,40 @@ def extract_erofs(image: Path, dest: Path) -> None:
     run([fsck, f"--extract={dest}", str(image)])
 
 
+EROFS_INCOMPAT_ALLOWED = 0x00000001  # LZ4_0PADDING
+EROFS_INCOMPAT_NAMES = {
+    0x00000002: "compr_cfgs/big_pcluster",
+    0x00000004: "chunked_file",
+    0x00000008: "device_table",
+    0x00000010: "ztailpacking",
+    0x00000020: "fragments",
+    0x00000040: "xattr_prefixes",
+}
+
+
+def erofs_incompat(image: Path) -> int:
+    with image.open("rb") as fp:
+        fp.seek(1024 + 0x50)
+        return int.from_bytes(fp.read(4), "little")
+
+
 def build_erofs(image: Path, root: Path) -> None:
+    """Rebuild so the 4.14 F22 kernel can mount the result.
+
+    The kernel carries the 4.19-era erofs backport: it understands
+    LZ4_0PADDING and nothing else. Lock the physical cluster to the block
+    size and use a single compressor, otherwise mkfs emits compr_cfgs or
+    big_pcluster and the image dies at mount with "unsupported features".
+    """
     mkfs = need("mkfs.erofs")
-    run([mkfs, "--quiet", "-b", "4096", "-zlz4hc,9", str(image), str(root)])
+    run([mkfs, "--quiet", "-b4096", "-C4096", "-zlz4",
+         "-T", "1700000000", "--mount-point=/", str(image), str(root)])
+    bits = erofs_incompat(image)
+    if bits & ~EROFS_INCOMPAT_ALLOWED:
+        names = ", ".join(n for b, n in EROFS_INCOMPAT_NAMES.items() if bits & b)
+        fail(f"erofs image has features the F22 kernel cannot mount: "
+             f"{names or hex(bits)}")
+    print(f"erofs   incompat=0x{bits:x} kernel-safe")
 
 
 def apply_erofs(image: Path, plan: dict, out: Path | None, dry: bool) -> None:
@@ -232,11 +263,24 @@ def apply_erofs(image: Path, plan: dict, out: Path | None, dry: bool) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--image", required=True)
-    ap.add_argument("--spec", required=True)
+    ap.add_argument("--spec")
     ap.add_argument("--out", help="output image for erofs (default: replace in place)")
     ap.add_argument("--check", action="store_true", help="print fs type and exit")
     ap.add_argument("--dry-run", action="store_true", help="verify the plan, write nothing")
+    ap.add_argument("--rebuild-erofs", metavar="TREE",
+                    help="pack TREE into --image with kernel-safe erofs options")
     args = ap.parse_args()
+
+    if args.rebuild_erofs:
+        tree = Path(args.rebuild_erofs)
+        if not tree.is_dir():
+            fail(f"tree not found: {tree}")
+        build_erofs(Path(args.image), tree)
+        print(f"erofs   wrote {args.image}")
+        return 0
+
+    if not args.spec:
+        fail("--spec is required unless --rebuild-erofs is used")
 
     image = Path(args.image)
     if not image.is_file():
