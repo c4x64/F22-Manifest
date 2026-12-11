@@ -96,7 +96,11 @@ def set_prop(text: str, key: str, value: str) -> str:
 def edit_props(root: Path, path: str, props: dict[str, str], dry: bool) -> None:
     target = root / path.lstrip("/")
     if not target.is_file():
-        fail(f"prop file missing in image: {path}")
+        name = Path(path).name
+        found = [str(p.relative_to(root)) for p in root.rglob(name)
+                 if p.is_file()][:10]
+        hint = ", ".join(found) if found else "no file with that name"
+        fail(f"prop file missing in image: {path} (found: {hint})")
     raw = target.read_bytes()
     text = raw.decode("utf-8", errors="surrogateescape")
     for key, value in props.items():
