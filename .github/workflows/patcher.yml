@@ -78,7 +78,7 @@ jobs:
             echo "erofs-utils too old, building 1.8.2"
             sudo apt-get install -y --no-install-recommends \
               autoconf automake libtool pkg-config liblz4-dev uuid-dev \
-              zlib1g-dev libselinux1-dev libfuse3-dev
+              zlib1g-dev libselinux1-dev
             curl -fsSL -o /tmp/erofs.tar.gz \
               "https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.git/snapshot/erofs-utils-1.8.2.tar.gz"
             echo "64b6ff7e899f62480283cee63787f37f0f9c4be7a6bc7a23d734aaa873a6cff4  /tmp/erofs.tar.gz" \
@@ -87,6 +87,7 @@ jobs:
             (
               cd /tmp/erofs-utils-1.8.2
               ./autogen.sh
+              ./configure --prefix=/usr/local
               make -j"$(nproc)"
               sudo make install
             )
