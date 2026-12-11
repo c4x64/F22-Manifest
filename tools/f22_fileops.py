@@ -279,9 +279,6 @@ def main() -> int:
         print(f"erofs   wrote {args.image}")
         return 0
 
-    if not args.spec:
-        fail("--spec is required unless --rebuild-erofs is used")
-
     image = Path(args.image)
     if not image.is_file():
         fail(f"image not found: {image}")
@@ -291,6 +288,9 @@ def main() -> int:
 
     if args.check:
         return 0
+
+    if not args.spec:
+        fail("--spec is required unless --check or --rebuild-erofs is used")
 
     if fs == "raw":
         fail("raw image, use patcher for byte patches")
