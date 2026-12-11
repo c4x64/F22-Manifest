@@ -39,6 +39,30 @@ Two rules drive the design:
 2. **Fail closed.** Every patch carries the bytes it expects to find. If they
    do not match, the patch fails and the run stops. No silent corruption.
 
+### Fixed offsets inside ext4 and erofs
+
+`tools/gen_hex_manifest.py` emits the `HP_PATCH` table that `hexpatcher`
+compiles in, and it resolves offsets per filesystem:
+
+- **ext4** — `debugfs stat` gives the block or extent map; the file is read
+  back block by block so a pattern crossing a block boundary still resolves.
+  Inline-data files are refused.
+- **erofs** — `dump.erofs -e` gives the logical to physical extent map. The
+  file is extracted with `dump.erofs --cat` and the pattern must occur once.
+  The logical hit is mapped through the flat extent that contains it, then
+  the physical bytes are read back and must equal the expected bytes. A hit
+  inside a compressed extent (layout 1, 3 or 4) is refused: compressed
+  clusters have no stable byte offset. Those files go through
+  `f22_fileops.py` extract + rebuild instead.
+
+The ColorOS 17 donor stores `/system/build.prop` as a compressed extent, so
+donor props (Bluetooth library, telephony network mode, forced software GLES,
+IMS radio flags) are edited by the file-level plan in
+`config/f22.transplant.json`. Flat files such as init `.rc` scripts resolve
+through the fixed-offset path. Workflow steps run `hexpatcher --dry-run`
+during verification and `--allow-fs-write` only for the `system` part after
+the manifest resolves.
+
 ---
 
 ## 2. Repo layout

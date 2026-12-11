@@ -126,6 +126,11 @@ jobs:
             ./patcher/patcher --image "$img" --dry-run --quiet \
               --report "$OUT/${part}.verify.json" || rc=1
           done
+          # fixed-offset patches are resolved against system.img only
+          if [ -f patcher/f22_manifest_generated.h ] && [ -f "$WORK/donor/system.img" ]; then
+            ./patcher/hexpatcher --image "$WORK/donor/system.img" --dry-run \
+              --report "$OUT/system.hexverify.json" || rc=1
+          fi
           exit $rc
 
       - name: Apply byte patches
@@ -139,6 +144,12 @@ jobs:
             cp -f "$src" "$OUT/${part}.img"
             ./patcher/patcher --image "$OUT/${part}.img" --quiet \
               --report "$OUT/${part}.report.json"
+            # fixed-offset manifest was generated for system.img; same-length
+            # writes only, and every write verifies the expected bytes first
+            if [ "$part" = system ] && [ -f patcher/f22_manifest_generated.h ]; then
+              ./patcher/hexpatcher --image "$OUT/${part}.img" --allow-fs-write \
+                --report "$OUT/${part}.hexreport.json"
+            fi
           done
 
       - name: Transplant files

@@ -1,12 +1,18 @@
 {
   "_comment": "Paths are relative to the mounted donor image root. The ColorOS 17 donor is a system-as-root image: /system/bin, /system/build.prop, /system/etc/vintf, with /vendor, /product, /system_ext as empty mountpoints that the F22 vendor partition fills.",
+  "_hardware_note": "Values below come from the F22 itself: vendor/build.prop, ro.vendor.radio.default_network=9, and the vendor library inventory (libbluetooth_mtk.so). They replace donor/platform values that assume Qualcomm.",
   "props": {
     "/system/build.prop": {
       "ro.product.system.device": "f22",
       "ro.product.system.name": "f22",
       "ro.product.system.model": "SM-E225F",
       "ro.product.system.brand": "samsung",
-      "ro.product.system.manufacturer": "samsung"
+      "ro.product.system.manufacturer": "samsung",
+      "ro.bluetooth.library_name": "libbluetooth_mtk.so",
+      "persist.sys.force_sw_gles": "0",
+      "ro.telephony.default_network": "9,9",
+      "telephony.lteOnCdmaDevice": "0",
+      "persist.vendor.radio.atfwd.start": "false"
     }
   },
   "append": {},
