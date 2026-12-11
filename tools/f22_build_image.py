@@ -140,7 +140,12 @@ def build_fallback(root: Path, out: Path, label: str, size_mb: int) -> None:
 
 
 # Files that always carry a security.selinux label on a real Android image.
-XATTR_SENTINELS = ("/bin/init", "/system/bin/init", "/build.prop")
+# A partition image root is the partition's own filesystem, so /bin/init only
+# exists on system; product and system_ext use their own first entries.
+XATTR_SENTINELS = (
+    "/bin/init", "/system/bin/init", "/build.prop",
+    "/etc/build.prop", "/app", "/priv-app", "/overlay",
+)
 
 
 def verify_xattrs(image: Path) -> None:
@@ -152,13 +157,30 @@ def verify_xattrs(image: Path) -> None:
     the builder checks instead of trusting the copy path.
     """
     debugfs = need_e2fs("debugfs")
-    for sentinel in XATTR_SENTINELS:
-        r = subprocess.run([debugfs, "-R", f"ea_list {sentinel}", str(image)],
+
+    def ea(path: str) -> str:
+        r = subprocess.run([debugfs, "-R", f"ea_list {path}", str(image)],
                            capture_output=True, text=True)
-        if r.returncode != 0:
-            continue
-        if "security.selinux" in r.stdout:
+        return r.stdout if r.returncode == 0 else ""
+
+    for sentinel in XATTR_SENTINELS:
+        out = ea(sentinel)
+        if "security.selinux" in out:
             print(f"xattr   {sentinel} carries security.selinux")
+            return
+
+    # None of the usual paths exist: read the root directory and probe the
+    # first few entries so an unusual partition layout still gets checked.
+    listing = subprocess.run([debugfs, "-R", "ls -l /", str(image)],
+                             capture_output=True, text=True).stdout
+    for line in listing.splitlines():
+        parts = line.split()
+        if len(parts) < 6 or parts[-1] in (".", ".."):
+            continue
+        name = parts[-1]
+        out = ea("/" + name)
+        if "security.selinux" in out:
+            print(f"xattr   /{name} carries security.selinux")
             return
     fail("image has no security.selinux labels; ownership/xattr copy failed")
 
