@@ -125,7 +125,7 @@ if [[ -n "$SUPER" ]]; then
 fi
 
 # collect the partition images we know how to use
-for part in system system_ext product vendor odm; do
+for part in system system_ext product vendor odm my_manifest; do
     found="$(find "$STAGE" -type f -name "${part}.img" | head -1 || true)"
     if [[ -n "$found" ]]; then
         cp -f "$found" "$OUT/${part}.img"

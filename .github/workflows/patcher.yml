@@ -308,12 +308,6 @@ jobs:
             fi
           done
 
-      - name: Checksums
-        run: |
-          set -euo pipefail
-          sha256sum "$OUT"/*.img* 2>/dev/null > "$OUT/SHA256SUMS" || true
-          cat "$OUT/SHA256SUMS"
-
       - name: Compress images
         if: ${{ inputs.DRY_RUN == 'false' }}
         run: |
@@ -326,6 +320,19 @@ jobs:
             none) ;;
           esac
           ls -lh "$OUT"
+
+      - name: Checksums
+        run: |
+          set -euo pipefail
+          # hash the files that actually ship, with relative names, so
+          # SHA256SUMS stays valid inside the zip after extraction
+          cd "$OUT"
+          : > SHA256SUMS
+          for f in *.img *.img.xz *.img.br; do
+            [ -f "$f" ] || continue
+            sha256sum "$f" >> SHA256SUMS
+          done
+          cat SHA256SUMS
 
       - name: Package zip
         if: ${{ inputs.DRY_RUN == 'false' }}
