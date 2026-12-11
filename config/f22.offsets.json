@@ -1,0 +1,4 @@
+{
+  "_comment": "Fixed-offset patches resolved against the exact donor image by tools/gen_hex_manifest.py. old and new must be the same length. Leave entries empty until debugfs has verified offsets for the donor build.",
+  "entries": []
+}

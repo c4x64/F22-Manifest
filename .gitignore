@@ -1,8 +1,7 @@
 patcher/patcher
+patcher/hexpatcher
 patcher/f22_manifest_generated.h
-patcher/*.o
+patcher/hex_manifest_generated.h
+tools/__pycache__/
 work/
 out/
-*.img
-*.zip
-*.sha256

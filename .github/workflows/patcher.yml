@@ -91,6 +91,18 @@ jobs:
           make -C patcher manifest
           ./patcher/patcher --list
 
+      - name: Resolve fixed offsets
+        run: |
+          set -euo pipefail
+          if ! python3 -c 'import json,sys; sys.exit(0 if json.load(open("config/f22.offsets.json"))["entries"] else 1)'; then
+            echo "no offsets configured, hexpatcher stays empty"
+            exit 0
+          fi
+          img="$WORK/donor/system.img"
+          [ -f "$img" ] || { echo "donor system.img missing"; exit 0; }
+          make -C patcher hexmanifest IMAGE="$img"
+          ./patcher/hexpatcher --list
+
       - name: Verify patches (dry run)
         run: |
           set -euo pipefail
@@ -129,6 +141,45 @@ jobs:
           sudo python3 tools/f22_fileops.py \
             --image "$img" \
             --spec config/f22.transplant.json
+
+      - name: HAL compatibility matrix
+        if: ${{ inputs.DRY_RUN == 'false' }}
+        run: |
+          set -euo pipefail
+          img="$OUT/system.img"
+          [ -f "$img" ] || { echo "no system.img, HAL step skipped"; exit 0; }
+          [ -x patcher/hexpatcher ] && ./patcher/hexpatcher --image "$img" --allow-fs-write || true
+          fs="$(python3 tools/f22_fileops.py --image "$img" --check | sed -n 's/.*fs=\([a-z0-9]*\).*/\1/p')"
+          echo "filesystem $fs"
+          if [ "$fs" = "erofs" ]; then
+            root="$WORK/vintf-root"
+            rm -rf "$root"; mkdir -p "$root"
+            fsck.erofs --extract="$root" "$img"
+            matrix="$(find "$root" -path '*etc/vintf/compatibility_matrix.xml' | head -1)"
+            [ -n "$matrix" ] || { echo "donor has no compatibility_matrix.xml"; exit 0; }
+            rel="${matrix#"$root"}"
+            mp="/$(echo "$rel" | sed 's#/etc/vintf/compatibility_matrix.xml##')"
+            [ "$mp" = "/" ] || true
+            python3 tools/f22_halgen.py --vendor-vintf config/vendor-vintf \
+              --matrix "$matrix" --out "$matrix" \
+              --report "$OUT/hal-report.json" --kernel 4.14.186
+            mkfs.erofs -z lz4 --mount-point="$mp" "$OUT/system.hal.img" "$root"
+            mv -f "$OUT/system.hal.img" "$img"
+          else
+            mnt="$WORK/mnt-system"
+            rm -rf "$mnt"; mkdir -p "$mnt"
+            sudo mount -o loop,rw "$img" "$mnt"
+            matrix="$(find "$mnt" -path '*etc/vintf/compatibility_matrix.xml' | head -1)"
+            if [ -n "$matrix" ]; then
+              sudo python3 tools/f22_halgen.py --vendor-vintf config/vendor-vintf \
+                --matrix "$matrix" --out "$matrix" \
+                --report "$OUT/hal-report.json" --kernel 4.14.186
+            else
+              echo "donor has no compatibility_matrix.xml"
+            fi
+            sudo sync
+            sudo umount "$mnt"
+          fi
 
       - name: Validate images
         run: |
