@@ -199,6 +199,15 @@ jobs:
             sudo umount "$mnt"
           fi
 
+      - name: Own outputs
+        if: ${{ inputs.DRY_RUN == 'false' }}
+        run: |
+          # the transplant and HAL steps run as root, so the images they write
+          # are root-owned; xz and zip run as the runner and cannot preserve
+          # that group
+          sudo chown -R "$(id -u):$(id -g)" "$OUT"
+          ls -l "$OUT"
+
       - name: Validate images
         run: |
           set -euo pipefail
