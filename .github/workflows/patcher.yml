@@ -273,7 +273,10 @@ jobs:
           #
           # /vendor is not part of the system image, so the target vendor policy
           # is shipped in-repo and overlaid for the check only.
-          if find "$root" -path '*etc/selinux/*' -name '*.cil' | grep -q .; then
+          # The extracted tree is root-owned with restricted directories, so
+          # find must run privileged.  Under pipefail an unprivileged find also
+          # exits 1 on permission-denied, which would silently skip this step.
+          if sudo find "$root" -path '*etc/selinux/*' -name '*.cil' -print -quit | grep -q .; then
             vpol="$WORK/vendor-policy"
             rm -rf "$vpol"; mkdir -p "$vpol"
             tar -xJf config/f22-vendor-sepolicy.tar.xz -C "$vpol"
