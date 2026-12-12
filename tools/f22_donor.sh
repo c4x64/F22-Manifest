@@ -26,43 +26,69 @@ need() {
     fi
 }
 
-if [[ "$SRC" =~ ^https?:// ]]; then
+STAGE="$WORK/stage"
+mkdir -p "$STAGE"
+
+REMOTE_ZIP=""
+NAME="$(basename "${SRC%%\?*}")"
+
+if [[ "$SRC" =~ ^https?:// && -n "${DONOR_ZIP_MEMBERS:-}" ]]; then
+    # Vendor firmware packs run 5-10 GB because they carry every regional
+    # add-on partition. A transplant needs a handful of members, so pull
+    # those by byte range instead of downloading the archive.
+    need curl
+    REMOTE_ZIP=1
+    say "remote zip $NAME"
+    say "members    $DONOR_ZIP_MEMBERS"
+    # shellcheck disable=SC2086
+    python3 "$(dirname "$0")/f22_remotezip.py" "$SRC" $DONOR_ZIP_MEMBERS \
+        -o "$STAGE" -j "${DONOR_ZIP_JOBS:-6}"
+elif [[ "$SRC" =~ ^https?:// ]]; then
     need curl
     FILE="$WORK/download"
     say "fetch $SRC"
     curl -fL --retry 3 --retry-delay 5 -o "$FILE" "$SRC"
-    NAME="$(basename "${SRC%%\?*}")"
 else
     FILE="$SRC"
-    NAME="$(basename "$SRC")"
     [[ -f "$FILE" ]] || { say "not a file: $SRC"; exit 1; }
 fi
 
-say "input $NAME ($(stat -c%s "$FILE" 2>/dev/null || stat -f%z "$FILE") bytes)"
+if [[ -z "$REMOTE_ZIP" ]]; then
+    say "input $NAME ($(stat -c%s "$FILE" 2>/dev/null || stat -f%z "$FILE") bytes)"
 
-if have sha256sum; then
-    say "sha256 $(sha256sum "$FILE" | cut -d' ' -f1)"
-else
-    say "sha256 $(shasum -a 256 "$FILE" | cut -d' ' -f1)"
+    if have sha256sum; then
+        say "sha256 $(sha256sum "$FILE" | cut -d' ' -f1)"
+    else
+        say "sha256 $(shasum -a 256 "$FILE" | cut -d' ' -f1)"
+    fi
+
+    cp -f "$FILE" "$STAGE/$NAME"
+
+    extract_container() {
+        local f="$1"
+        case "$f" in
+            *.zip)
+                need unzip
+                unzip -q -o "$f" -d "$STAGE"
+                ;;
+            *.tar|*.tar.md5|*.tgz|*.tar.gz)
+                tar -xf "$f" -C "$STAGE"
+                ;;
+        esac
+    }
+    extract_container "$STAGE/$NAME"
 fi
 
-STAGE="$WORK/stage"
-mkdir -p "$STAGE"
-cp -f "$FILE" "$STAGE/$NAME"
-
-extract_container() {
-    local f="$1"
-    case "$f" in
-        *.zip)
-            need unzip
-            unzip -q -o "$f" -d "$STAGE"
-            ;;
-        *.tar|*.tar.md5|*.tgz|*.tar.gz)
-            tar -xf "$f" -C "$STAGE"
-            ;;
+# firmware packs carry region-stamped add-on names (my_manifest.00011011.img);
+# normalise them to the plain partition name the rest of the pipeline expects
+find "$STAGE" -type f -name 'my_manifest.*.img' | while IFS= read -r f; do
+    base="$(basename "$f")"
+    case "$base" in
+        my_manifest.img) continue ;;
     esac
-}
-extract_container "$STAGE/$NAME"
+    cp -f "$f" "$(dirname "$f")/my_manifest.img"
+    say "alias  $base -> my_manifest.img"
+done
 
 # an OTA zip carries payload.bin instead of images; dump the partitions
 PAYLOAD="$(find "$STAGE" -maxdepth 3 -type f -name 'payload.bin' | head -1 || true)"

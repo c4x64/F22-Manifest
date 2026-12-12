@@ -14,6 +14,14 @@ on:
         description: "Partitions to dump when the donor is an OTA payload.bin"
         default: "system,product,system_ext,my_manifest"
         required: true
+      DONOR_ZIP_MEMBERS:
+        description: "Zip members to pull by byte range (skips the 5-10 GB archive download; empty = download whole package)"
+        default: "IMAGES/system.img IMAGES/system_ext.img IMAGES/product.img IMAGES/my_manifest/my_manifest.00011011.img"
+        required: false
+      DONOR_POLICY_VERS:
+        description: "SELinux binary policy version to compile the merge at (33 = Android 13)"
+        default: "33"
+        required: false
       F22_FIRMWARE_URL:
         description: "F22 AP tar.md5 URL (optional, supplies vendor/boot)"
         required: false
@@ -70,7 +78,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential e2fsprogs erofs-utils lz4 lzop xz-utils zstd \
-            unzip p7zip-full brotli python3 curl android-sdk-libsparse-utils
+            unzip p7zip-full brotli python3 curl secilc android-sdk-libsparse-utils
           # fsck.erofs only learned to export xattrs in erofs-utils 1.8.2;
           # distro builds before that extract the tree but drop
           # security.selinux, and the result mounts then never starts init.
@@ -95,7 +103,7 @@ jobs:
             fsck.erofs --help 2>&1 | grep -q 'xattrs' \
               || { echo "fsck.erofs still cannot export xattrs"; exit 1; }
           fi
-          for t in simg2img fsck.erofs mkfs.erofs 7z zip; do
+          for t in simg2img fsck.erofs mkfs.erofs 7z zip secilc; do
             command -v "$t" >/dev/null || { echo "missing tool: $t"; exit 1; }
           done
           if command -v lpunpack >/dev/null; then
@@ -107,6 +115,7 @@ jobs:
       - name: Fetch donor
         env:
           DONOR_PAYLOAD_PARTS: ${{ inputs.DONOR_PAYLOAD_PARTS }}
+          DONOR_ZIP_MEMBERS: ${{ inputs.DONOR_ZIP_MEMBERS }}
         run: |
           mkdir -p "$WORK/donor" "$OUT"
           bash tools/f22_donor.sh "${{ inputs.DONOR_URL }}" "$WORK/donor"
@@ -256,6 +265,29 @@ jobs:
             echo "merged $part -> /$part"
           done
 
+          # A donor platform policy carries rules that only the donor vendor
+          # satisfied (oplus charger HAL, oplus postman). The F22 vendor policy
+          # has no such types, so secilc refuses to build a binary policy and
+          # init fatal-reboots before second stage. Blank exactly the statements
+          # that fail to resolve and recompile until it builds.
+          #
+          # /vendor is not part of the system image, so the target vendor policy
+          # is shipped in-repo and overlaid for the check only.
+          if find "$root" -path '*etc/selinux/*' -name '*.cil' | grep -q .; then
+            vpol="$WORK/vendor-policy"
+            rm -rf "$vpol"; mkdir -p "$vpol"
+            tar -xJf config/f22-vendor-sepolicy.tar.xz -C "$vpol"
+            echo "23403f477f01b9f8f7b8c94cf8ffc673672f5b18498978f56d729424d277047a  config/f22-vendor-sepolicy.tar.xz" \
+              | sha256sum -c -
+            sudo python3 tools/f22_sepolicy_fix.py "$root" \
+              --vers "${{ inputs.DONOR_POLICY_VERS }}" \
+              --vendor-policy "$vpol" \
+              --report "$OUT/sepolicy-fix.json" \
+              || { echo "SELinux merge does not compile, refusing to build"; exit 1; }
+          else
+            echo "no donor .cil files, policy step skipped"
+          fi
+
           sudo python3 tools/f22_build_image.py \
             --root "$root" --out "$OUT/system.building.img" \
             --label / --max-mb 4800
@@ -297,10 +329,25 @@ jobs:
               sudo e2fsck -fn "$img" || { echo "e2fsck failed: $img"; exit 1; }
               # Android needs security.selinux on files; a tree copy that lost
               # xattrs produces an image that mounts but never labels init.
+              # The donor image root is the /system filesystem itself, so the
+              # init binary sits at /bin/init (system-as-root donors nest it
+              # under /system/bin/init).
               if [ "$(basename "$img")" = "system.img" ]; then
-                sudo debugfs -R "ea_list /system/bin/init" "$img" 2>/dev/null \
+                sentinel=""
+                for p in /bin/init /system/bin/init; do
+                  if sudo debugfs -R "stat $p" "$img" >/dev/null 2>&1; then
+                    sentinel="$p"; break
+                  fi
+                done
+                [ -n "$sentinel" ] || { echo "system.img has no init at /bin/init or /system/bin/init"; exit 1; }
+                echo "init sentinel $sentinel"
+                sudo debugfs -R "ea_list $sentinel" "$img" 2>/dev/null \
                   | grep -qi "security.selinux" \
                   || { echo "system.img lost security.selinux xattrs"; exit 1; }
+                for p in /etc/selinux/plat_sepolicy.cil /system/etc/selinux/plat_sepolicy.cil; do
+                  sudo debugfs -R "stat $p" "$img" >/dev/null 2>&1 \
+                    && { echo "policy sentinel $p"; break; }
+                done
               fi
             else
               echo "erofs check $img"

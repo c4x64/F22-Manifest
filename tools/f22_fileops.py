@@ -93,14 +93,32 @@ def set_prop(text: str, key: str, value: str) -> str:
     return text + line + "\n"
 
 
+def resolve_in_root(root: Path, path: str) -> Path:
+    """Find a plan path in the image whatever the donor's layout is.
+
+    A system-as-root donor keeps the platform tree under /system inside the
+    image; a device with a separate system partition keeps it at the image
+    root. Plans name files the way the framework does, so try the literal
+    path first, then both prefixed forms before giving up.
+    """
+    clean = path.lstrip("/")
+    candidates = [clean]
+    if clean.startswith("system/"):
+        candidates.append(clean[len("system/"):])
+    else:
+        candidates.append("system/" + clean)
+    for cand in candidates:
+        target = root / cand
+        if target.is_file() or target.is_symlink():
+            return target
+    name = Path(path).name
+    found = [str(p.relative_to(root)) for p in root.rglob(name) if p.is_file()][:10]
+    hint = ", ".join(found) if found else "no file with that name"
+    fail(f"path missing in image: {path} (found: {hint})")
+
+
 def edit_props(root: Path, path: str, props: dict[str, str], dry: bool) -> None:
-    target = root / path.lstrip("/")
-    if not target.is_file():
-        name = Path(path).name
-        found = [str(p.relative_to(root)) for p in root.rglob(name)
-                 if p.is_file()][:10]
-        hint = ", ".join(found) if found else "no file with that name"
-        fail(f"prop file missing in image: {path} (found: {hint})")
+    target = resolve_in_root(root, path)
     raw = target.read_bytes()
     text = raw.decode("utf-8", errors="surrogateescape")
     for key, value in props.items():
@@ -113,9 +131,7 @@ def edit_props(root: Path, path: str, props: dict[str, str], dry: bool) -> None:
 
 
 def edit_append(root: Path, path: str, line: str, dry: bool) -> None:
-    target = root / path.lstrip("/")
-    if not target.is_file():
-        fail(f"append target missing in image: {path}")
+    target = resolve_in_root(root, path)
     text = target.read_text(encoding="utf-8", errors="surrogateescape")
     if line in text:
         print(f"append  {path}: already present")
@@ -142,6 +158,11 @@ def apply_plan(root: Path, plan: dict, dry: bool = False) -> None:
         if not source.is_file():
             fail(f"source file missing: {src}")
         target = root / dest.lstrip("/")
+        probe = (root / dest.lstrip("/"))
+        if not probe.exists():
+            layout = root / "system" / dest.lstrip("/")
+            if layout.parent.is_dir():
+                target = layout
         if dry:
             print(f"file    {dest} <- {src} (would copy)")
             continue
@@ -150,7 +171,9 @@ def apply_plan(root: Path, plan: dict, dry: bool = False) -> None:
         print(f"file    {dest} <- {src}")
 
     for path in plan.get("remove", []):
-        target = root / path.lstrip("/")
+        base = root / path.lstrip("/")
+        layout = root / "system" / path.lstrip("/")
+        target = base if base.exists() or base.is_symlink() or not layout.exists() else layout
         if target.is_dir() and not target.is_symlink():
             if dry:
                 print(f"remove  {path}/ (would remove)")
@@ -167,9 +190,7 @@ def apply_plan(root: Path, plan: dict, dry: bool = False) -> None:
             print(f"remove  {path}: absent")
 
     for path, mode in plan.get("chmod", {}).items():
-        target = root / path.lstrip("/")
-        if not target.exists():
-            fail(f"chmod target missing: {path}")
+        target = resolve_in_root(root, path)
         if dry:
             print(f"chmod   {path} {mode} (would set)")
             continue

@@ -1,8 +1,9 @@
 {
-  "_comment": "Paths are relative to the mounted donor image root. The ColorOS 17 donor is a system-as-root image: /system/bin, /system/build.prop, /system/etc/vintf, with /vendor, /product, /system_ext as empty mountpoints that the F22 vendor partition fills.",
-  "_hardware_note": "Values below come from the F22 itself: vendor/build.prop, ro.vendor.radio.default_network=9, and the vendor library inventory (libbluetooth_mtk.so). They replace donor/platform values that assume Qualcomm.",
+  "_comment": "Paths are relative to the donor image root and resolve against either layout (flat /system filesystem or system-as-root with a nested system/). The donor is a device-partition image, while /vendor, /odm and /product stay the F22's own, so only platform-side props are touched here.",
+  "_donor": "Realme C55 RMX3710 (REE2ADL1), realme UI 4.0, Android 13, MT6769 platform k69v1_64_k419.",
+  "_hardware_note": "Values below come from the F22 itself: vendor/build.prop, ro.vendor.radio.default_network=9, and the vendor library inventory (libbluetooth_mtk.so). They replace donor/platform values that assume another radio and BT stack.",
   "props": {
-    "/system/build.prop": {
+    "build.prop": {
       "ro.product.system.device": "f22",
       "ro.product.system.name": "f22",
       "ro.product.system.model": "SM-E225F",
